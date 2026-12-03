@@ -43,6 +43,7 @@ export class TokenService {
 
   /**
    * Verifies an access token strictly enforcing HS256 and validating payload claims.
+   * Requires a valid numeric exp claim and projects only allowed JwtPayload fields.
    * Throws UnauthorizedException on tampered signatures, expired tokens, or malformed claims.
    */
   async verifyAccessToken(token: string): Promise<JwtPayload> {
@@ -53,7 +54,22 @@ export class TokenService {
       });
 
       this.assertValidClaims(decoded);
-      return decoded;
+
+      if (typeof decoded.exp !== 'number' || !Number.isFinite(decoded.exp)) {
+        throw new UnauthorizedException(
+          'Token payload is missing a valid "exp" claim',
+        );
+      }
+
+      return {
+        sub: decoded.sub,
+        role: decoded.role,
+        sid: decoded.sid,
+        ...(typeof decoded.iat === 'number' && Number.isFinite(decoded.iat)
+          ? { iat: decoded.iat }
+          : {}),
+        exp: decoded.exp,
+      };
     } catch (err: unknown) {
       if (err instanceof UnauthorizedException) {
         throw err;
@@ -64,28 +80,39 @@ export class TokenService {
 
   /**
    * Asserts claim presence and validity.
+   * Rejects null, undefined, arrays, and non-object payloads using UnauthorizedException.
    * Validates non-empty sub and sid string identifiers and Prisma Role membership.
    */
-  private assertValidClaims(payload: Partial<JwtPayload>): void {
+  private assertValidClaims(payload: unknown): asserts payload is JwtPayload {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw new UnauthorizedException('Invalid token payload');
+    }
+
+    const claims = payload as Partial<JwtPayload>;
+
     if (
-      !payload.sub ||
-      typeof payload.sub !== 'string' ||
-      payload.sub.trim() === ''
+      !claims.sub ||
+      typeof claims.sub !== 'string' ||
+      claims.sub.trim() === ''
     ) {
       throw new UnauthorizedException(
         'Token payload is missing a valid "sub" claim',
       );
     }
     if (
-      !payload.sid ||
-      typeof payload.sid !== 'string' ||
-      payload.sid.trim() === ''
+      !claims.sid ||
+      typeof claims.sid !== 'string' ||
+      claims.sid.trim() === ''
     ) {
       throw new UnauthorizedException(
         'Token payload is missing a valid "sid" claim',
       );
     }
-    if (!payload.role || !Object.values(Role).includes(payload.role)) {
+    if (
+      !claims.role ||
+      typeof claims.role !== 'string' ||
+      !Object.values(Role).includes(claims.role)
+    ) {
       throw new UnauthorizedException(
         'Token payload is missing a valid "role" claim',
       );

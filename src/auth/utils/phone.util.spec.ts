@@ -24,6 +24,7 @@ describe('phoneUtil', () => {
       expect(isValidPhone('123')).toBe(false);
       expect(isValidPhone('abcdef')).toBe(false);
       expect(isValidPhone('')).toBe(false);
+      expect(isValidPhone('   ')).toBe(false);
       expect(isValidPhone(null as unknown as string)).toBe(false);
       expect(isValidPhone(undefined as unknown as string)).toBe(false);
     });
@@ -47,13 +48,18 @@ describe('phoneUtil', () => {
       expect(normalizePhone('+971 50 123 4567')).toBe('+971501234567');
     });
 
-    it('should throw BadRequestException for missing or non-string inputs', () => {
-      expect(() => normalizePhone('')).toThrow(BadRequestException);
+    it('should throw BadRequestException for missing, whitespace-only, or non-string inputs', () => {
+      expect(() => normalizePhone('')).toThrow(
+        new BadRequestException('Phone number is required.'),
+      );
+      expect(() => normalizePhone('   ')).toThrow(
+        new BadRequestException('Phone number is required.'),
+      );
       expect(() => normalizePhone(null as unknown as string)).toThrow(
-        BadRequestException,
+        new BadRequestException('Phone number is required.'),
       );
       expect(() => normalizePhone(undefined as unknown as string)).toThrow(
-        BadRequestException,
+        new BadRequestException('Phone number is required.'),
       );
     });
 

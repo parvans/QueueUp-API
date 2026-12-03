@@ -1,3 +1,4 @@
+import * as crypto from 'crypto';
 import { Test, TestingModule } from '@nestjs/testing';
 import { JwtModule, JwtService } from '@nestjs/jwt';
 import { ConfigModule } from '@nestjs/config';
@@ -102,9 +103,45 @@ describe('TokenService', () => {
         }),
       ).rejects.toThrow(UnauthorizedException);
     });
+
+    it('should throw UnauthorizedException instead of TypeError for non-object payloads', async () => {
+      await expect(
+        service.signAccessToken(
+          null as unknown as Parameters<TokenService['signAccessToken']>[0],
+        ),
+      ).rejects.toThrow(UnauthorizedException);
+
+      await expect(
+        service.signAccessToken(['usr_1'] as unknown as Parameters<
+          TokenService['signAccessToken']
+        >[0]),
+      ).rejects.toThrow(UnauthorizedException);
+    });
   });
 
   describe('verifyAccessToken', () => {
+    const signRawHsJwt = (
+      header: Record<string, unknown>,
+      payload: unknown,
+      algorithm: 'sha256' | 'sha384' | 'sha512' | 'none' = 'sha256',
+    ): string => {
+      const encodedHeader = Buffer.from(JSON.stringify(header)).toString(
+        'base64url',
+      );
+      const encodedPayload = Buffer.from(JSON.stringify(payload)).toString(
+        'base64url',
+      );
+      const signingInput = `${encodedHeader}.${encodedPayload}`;
+      const signature =
+        algorithm === 'none'
+          ? ''
+          : crypto
+              .createHmac(algorithm, testSecret)
+              .update(signingInput)
+              .digest('base64url');
+      return `${signingInput}.${signature}`;
+    };
+
     it('should verify a valid access token and return claims', async () => {
       const payload = {
         sub: 'usr_staff_99',
@@ -175,6 +212,117 @@ describe('TokenService', () => {
       await expect(service.verifyAccessToken(incompleteToken)).rejects.toThrow(
         UnauthorizedException,
       );
+    });
+
+    it('should throw UnauthorizedException if token is signed with alg: none', async () => {
+      const noneToken = signRawHsJwt(
+        { alg: 'none', typ: 'JWT' },
+        {
+          sub: 'usr_1',
+          role: Role.PATIENT,
+          sid: 'sess_1',
+          exp: Math.floor(Date.now() / 1000) + 900,
+        },
+        'none',
+      );
+
+      await expect(service.verifyAccessToken(noneToken)).rejects.toThrow(
+        UnauthorizedException,
+      );
+    });
+
+    it('should throw UnauthorizedException if token is signed with HS384 or HS512', async () => {
+      const exp = Math.floor(Date.now() / 1000) + 900;
+      const hs384Token = signRawHsJwt(
+        { alg: 'HS384', typ: 'JWT' },
+        { sub: 'usr_1', role: Role.PATIENT, sid: 'sess_1', exp },
+        'sha384',
+      );
+      const hs512Token = signRawHsJwt(
+        { alg: 'HS512', typ: 'JWT' },
+        { sub: 'usr_1', role: Role.PATIENT, sid: 'sess_1', exp },
+        'sha512',
+      );
+
+      await expect(service.verifyAccessToken(hs384Token)).rejects.toThrow(
+        UnauthorizedException,
+      );
+      await expect(service.verifyAccessToken(hs512Token)).rejects.toThrow(
+        UnauthorizedException,
+      );
+    });
+
+    it('should throw UnauthorizedException if token is missing an exp claim', async () => {
+      const noExpToken = signRawHsJwt(
+        { alg: 'HS256', typ: 'JWT' },
+        {
+          sub: 'usr_1',
+          role: Role.PATIENT,
+          sid: 'sess_1',
+          iat: Math.floor(Date.now() / 1000),
+        },
+        'sha256',
+      );
+
+      await expect(service.verifyAccessToken(noExpToken)).rejects.toThrow(
+        UnauthorizedException,
+      );
+    });
+
+    it('should throw UnauthorizedException for null, string, numeric, and array payloads', async () => {
+      const nonObjectPayloads = [null, 'hello', 123, ['usr_1', Role.PATIENT]];
+
+      for (const malformedPayload of nonObjectPayloads) {
+        const token = signRawHsJwt(
+          { alg: 'HS256', typ: 'JWT' },
+          malformedPayload,
+          'sha256',
+        );
+
+        await expect(service.verifyAccessToken(token)).rejects.toThrow(
+          UnauthorizedException,
+        );
+      }
+    });
+
+    it('should exclude arbitrary extra claims from the verified payload result', async () => {
+      const tokenWithExtraClaims = await jwtService.signAsync(
+        {
+          sub: 'usr_pat_42',
+          role: Role.PATIENT,
+          sid: 'sess_42',
+          phone: '+919876543210',
+          isAdmin: true,
+          customClaim: 'unexpected',
+        },
+        { algorithm: 'HS256', expiresIn: '15m' },
+      );
+
+      const verified = await service.verifyAccessToken(tokenWithExtraClaims);
+
+      expect(Object.keys(verified).sort()).toEqual([
+        'exp',
+        'iat',
+        'role',
+        'sid',
+        'sub',
+      ]);
+      expect(verified).toEqual({
+        sub: 'usr_pat_42',
+        role: Role.PATIENT,
+        sid: 'sess_42',
+        iat: expect.any(Number) as number,
+        exp: expect.any(Number) as number,
+      });
+      expect(
+        (verified as unknown as Record<string, unknown>).phone,
+      ).toBeUndefined();
+      expect(
+        (verified as unknown as Record<string, unknown>).isAdmin,
+      ).toBeUndefined();
+      expect(
+        (verified as unknown as Record<string, unknown>).customClaim,
+      ).toBeUndefined();
     });
   });
 });

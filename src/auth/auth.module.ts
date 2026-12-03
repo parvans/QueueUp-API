@@ -15,6 +15,9 @@ import { TokenService } from './services/token.service';
             '15m') as JwtSignOptions['expiresIn'],
           algorithm: 'HS256',
         },
+        verifyOptions: {
+          algorithms: ['HS256'],
+        },
       }),
     }),
   ],
